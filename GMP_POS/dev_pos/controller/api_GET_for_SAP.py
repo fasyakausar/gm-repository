@@ -1191,7 +1191,90 @@ class MasterCurrencyAPI(http.Controller):
 
         except Exception as e:
             return serialize_error_response(str(e))
-              
+
+
+class MasterCompanyAPI(http.Controller):
+    @http.route(['/api/master_company/'], type='http', auth='public', methods=['GET'], csrf=False)
+    def master_company_get(self, company_id=None, q=None, active=None, createdDateFrom=None, createdDateTo=None, pageSize=200, page=1, **params):
+        """
+        GET Company (res.company)
+        Params:
+            - company_id: Filter by company ID
+            - q: Filter by company name (ilike)
+            - active: 'true' / 'false' (default: hanya company aktif)
+            - createdDateFrom / createdDateTo: Filter create_date (YYYY-MM-DD)
+            - pageSize: Jumlah record per halaman (default: 200)
+            - page: Nomor halaman (default: 1)
+        """
+        try:
+            check_authorization()
+
+            if int(page) == 0:
+                return serialize_response([], 0, 0)
+
+            pageSize = int(pageSize) if pageSize else 200
+            domain = []
+
+            if company_id:
+                try:
+                    domain.append(('id', '=', int(company_id)))
+                except ValueError:
+                    return serialize_response([], 0, 0)
+
+            if q:
+                domain.append(('name', 'ilike', str(q)))
+
+            if active is not None and str(active).lower() in ('true', 'false'):
+                domain.append(('active', '=', str(active).lower() == 'true'))
+
+            if createdDateFrom:
+                domain.append(('create_date', '>=', f"{createdDateFrom} 00:00:00"))
+            if createdDateTo:
+                domain.append(('create_date', '<=', f"{createdDateTo} 23:59:59"))
+
+            companies, total_records = paginate_records('res.company', domain, pageSize, page)
+
+            jakarta_tz = pytz.timezone('Asia/Jakarta')
+            data_company = []
+            for company in companies:
+                create_date_jakarta = (
+                    pytz.utc.localize(company.create_date).astimezone(jakarta_tz)
+                    if company.create_date else None
+                )
+                data_company.append({
+                    'id': company.id,
+                    'name': company.name,
+                    'active': company.active,
+                    'parent_id': company.parent_id.id if company.parent_id else None,
+                    'parent_name': company.parent_id.name if company.parent_id else None,
+                    'partner_id': company.partner_id.id if company.partner_id else None,
+                    'vat': company.vat or '',
+                    'company_registry': company.company_registry or '',
+                    'email': company.email or '',
+                    'phone': company.phone or '',
+                    'website': company.website or '',
+                    'street': company.street or '',
+                    'street2': company.street2 or '',
+                    'city': company.city or '',
+                    'zip': company.zip or '',
+                    'state_id': company.state_id.id if company.state_id else None,
+                    'state_name': company.state_id.name if company.state_id else None,
+                    'country_id': company.country_id.id if company.country_id else None,
+                    'country_name': company.country_id.name if company.country_id else None,
+                    'currency_id': company.currency_id.id if company.currency_id else None,
+                    'currency_name': company.currency_id.name if company.currency_id else None,
+                    'create_date': str(create_date_jakarta) if create_date_jakarta else None,
+                })
+
+            total_pages = (total_records + pageSize - 1) // pageSize
+
+            return serialize_response(data_company, total_records, total_pages)
+
+        except Exception as e:
+            _logger.error(f"Error getting companies: {str(e)}")
+            return serialize_error_response(str(e))
+
+
 class MasterCategoryItem(http.Controller):
     @http.route(['/api/item_category/'], type='http', auth='public', methods=['GET'], csrf=False)
     def master_category_item_get(self, createdDateFrom=None, createdDateTo=None, pageSize=200, page=1, q=None, company_id=None, **params):
