@@ -10,7 +10,7 @@ import base64
 import time
 from itertools import groupby
 from odoo.exceptions import AccessError
-from .api_utils import check_authorization, get_authenticated_env
+from .api_utils import check_authorization, get_authenticated_env, resolve_companies, resolve_single_company
 from psycopg2.extras import execute_values
 
 _logger = logging.getLogger(__name__)
@@ -52,7 +52,10 @@ class POSTMasterTax(http.Controller):
             if not items:
                 return {'status': "Failed", 'code': 400, 'message': "'items' list is empty."}
  
-            companies = env['res.company'].sudo().search([('active', '=', True)])
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, json_data.get('company_id'))
+            if company_err:
+                return {'status': "Failed", 'code': 400, 'message': company_err}
             if not companies:
                 return {'status': "Failed", 'code': 404, 'message': "No active companies found."}
  
@@ -91,7 +94,19 @@ class POSTMasterTax(http.Controller):
                         else:
                             active = bool(active)
  
-                    for company in companies:
+                    # company_id per item (opsional) meng-override company_id payload
+                    item_companies, item_company_err = resolve_companies(env, item.get('company_id'), default=companies)
+                    if item_company_err:
+                        failed.append({
+                            'data': item,
+                            'company_id': item.get('company_id'),
+                            'company_name': None,
+                            'message': item_company_err,
+                            'id': None
+                        })
+                        continue
+
+                    for company in item_companies:
                         savepoint_name = f'company_{company.id}_tax_{tax_name}'
                         try:
                             env.cr.execute(f'SAVEPOINT "{savepoint_name}"')
@@ -209,7 +224,10 @@ class POSTEmployee(http.Controller):
             if not isinstance(items, list):
                 return request.make_json_response({'status': "Failed", 'code': 400, 'message': "'items' must be a list."})
  
-            companies = env['res.company'].sudo().search([('active', '=', True)])
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, data.get('company_id'))
+            if company_err:
+                return request.make_json_response({'status': "Failed", 'code': 400, 'message': company_err})
             if not companies:
                 return request.make_json_response({'status': "Failed", 'code': 404, 'message': "No active companies found."})
  
@@ -238,7 +256,19 @@ class POSTEmployee(http.Controller):
                         else:
                             active = bool(active)
  
-                    for company in companies:
+                    # company_id per item (opsional) meng-override company_id payload
+                    item_companies, item_company_err = resolve_companies(env, data_item.get('company_id'), default=companies)
+                    if item_company_err:
+                        failed.append({
+                            'data': data_item,
+                            'company_id': data_item.get('company_id'),
+                            'company_name': None,
+                            'message': item_company_err,
+                            'id': None
+                        })
+                        continue
+
+                    for company in item_companies:
                         try:
                             # ✅ Cari juga employee yang sudah diarchive
                             existing_employee = env['hr.employee'].sudo().with_context(active_test=False).search([
@@ -351,8 +381,10 @@ class POSTMasterBoM(http.Controller):
 
             env = request.env(user=request.env.ref('base.user_admin').id)
             
-            # Get all active companies
-            companies = env['res.company'].sudo().search([('active', '=', True)])
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, (request.get_json_data() or {}).get('company_id'))
+            if company_err:
+                return {'status': "Failed", 'code': 400, 'message': company_err}
             if not companies:
                 return {
                     'status': "Failed", 
@@ -432,7 +464,19 @@ class POSTMasterBoM(http.Controller):
                         continue
 
                     # Loop through all companies
-                    for company in companies:
+                    # company_id per item (opsional) meng-override company_id payload
+                    item_companies, item_company_err = resolve_companies(env, data_item.get('company_id'), default=companies)
+                    if item_company_err:
+                        failed.append({
+                            'data': data_item,
+                            'company_id': data_item.get('company_id'),
+                            'company_name': None,
+                            'message': item_company_err,
+                            'id': None
+                        })
+                        continue
+
+                    for company in item_companies:
                         try:
                             # Check if BoM already exists for this product and company
                             existing_bom = env['mrp.bom'].sudo().search([
@@ -723,25 +767,49 @@ class POSTMasterItem(http.Controller):
         try:
             check_authorization()
             env = get_authenticated_env('mc')
- 
-            companies = env['res.company'].sudo().search([('active', '=', True)])
+
+            json_data = request.get_json_data()
+
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, json_data.get('company_id'))
+            if company_err:
+                return {'status': 'Failed', 'code': 400, 'message': company_err}
             if not companies:
                 return {'status': 'Failed', 'code': 404, 'message': 'No active companies found.'}
- 
-            json_data = request.get_json_data()
+
             items = json_data.get('items', [])
             if isinstance(items, dict):
                 items = [items]
             elif not isinstance(items, list):
                 return {'code': 400, 'status': 'Failed', 'message': "'items' must be a list or object."}
- 
+
             if not items:
                 return {'code': 400, 'status': 'Failed', 'message': "'items' list is empty."}
- 
+
             created = []
             updated = []
             failed = []
- 
+
+            # company_id per item (opsional) meng-override company_id payload.
+            # item_target_ids[idx] = set company id tujuan untuk item ke-idx.
+            item_target_ids = []
+            base_companies = companies
+            for data_item in items:
+                item_companies, item_company_err = resolve_companies(
+                    env, data_item.get('company_id'), default=base_companies)
+                if item_company_err:
+                    failed.append({
+                        'data': data_item,
+                        'company_id': data_item.get('company_id'),
+                        'company_name': None,
+                        'message': item_company_err,
+                        'id': None,
+                    })
+                    item_target_ids.append(set())
+                    continue
+                item_target_ids.append(set(item_companies.ids))
+                companies |= item_companies
+
             company_ids = companies.ids
  
             all_product_codes = [i['product_code'] for i in items if i.get('product_code')]
@@ -879,8 +947,10 @@ class POSTMasterItem(http.Controller):
             for company in companies:
                 to_create: list = []
                 to_update: list = []
- 
-                for data_item in items:
+
+                for item_idx, data_item in enumerate(items):
+                    if company.id not in item_target_ids[item_idx]:
+                        continue
                     product_code = data_item.get('product_code')
                     if not product_code:
                         failed.append(_fail(data_item, company, 'Missing product_code'))
@@ -1074,7 +1144,29 @@ class POSTMasterPricelist(http.Controller):
             if not items:
                 return {'code': 200, 'status': 'success', 'message': 'No items'}
  
-            companies      = Company.sudo().search([('active', '=', True)])
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, data.get('company_id'))
+            if company_err:
+                return {'code': 400, 'status': 'Failed', 'message': company_err}
+ 
+            # company_id per item (opsional) meng-override company_id payload
+            base_companies      = companies
+            item_companies_list = []   # index sejajar dengan items
+            item_company_errors = []
+            for it in items:
+                it_companies, it_err = resolve_companies(env, it.get('company_id'), default=base_companies)
+                if it_err:
+                    item_company_errors.append({
+                        'product_code': it.get('product_code'),
+                        'company_id':   it.get('company_id'),
+                        'company_name': None,
+                        'message':      it_err,
+                    })
+                    item_companies_list.append(Company.browse())
+                    continue
+                item_companies_list.append(it_companies)
+                companies |= it_companies
+ 
             company_by_id  = {c.id: c for c in companies}
             company_ids    = companies.ids
  
@@ -1156,7 +1248,7 @@ class POSTMasterPricelist(http.Controller):
             pricelist_data  = {}   # (gm_code, cid) -> dict
             stats_not_found = {}
  
-            for it in items:
+            for it_idx, it in enumerate(items):
                 product_code = it.get('product_code')
                 if not product_code:
                     continue
@@ -1195,7 +1287,7 @@ class POSTMasterPricelist(http.Controller):
                         'price_max_margin': price.get('price_max_margin', 0.0),
                     }
  
-                    for company in companies:
+                    for company in item_companies_list[it_idx]:
                         tmpl_id = get_tmpl_id(product_code, company.id)
                         if not tmpl_id:
                             key_nf = (product_code, company.id)
@@ -1284,7 +1376,7 @@ class POSTMasterPricelist(http.Controller):
  
             created_pl = []
             updated_pl = []
-            failed_pl  = []
+            failed_pl  = list(item_company_errors)
  
             for (gm_code, company_id), data_pl in pricelist_data.items():
                 start_pl = time.time()
@@ -1443,8 +1535,10 @@ class POSTMasterUoM(http.Controller):
 
             env = request.env(user=request.env.ref('base.user_admin').id)
             
-            # Get all active companies
-            companies = env['res.company'].sudo().search([('active', '=', True)])
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, (request.get_json_data() or {}).get('company_id'))
+            if company_err:
+                return {'status': "Failed", 'code': 400, 'message': company_err}
             if not companies:
                 return {
                     'status': "Failed", 
@@ -1489,7 +1583,19 @@ class POSTMasterUoM(http.Controller):
                         continue
 
                     # Loop through all companies
-                    for company in companies:
+                    # company_id per item (opsional) meng-override company_id payload
+                    item_companies, item_company_err = resolve_companies(env, data_item.get('company_id'), default=companies)
+                    if item_company_err:
+                        failed.append({
+                            'data': data_item,
+                            'company_id': data_item.get('company_id'),
+                            'company_name': None,
+                            'message': item_company_err,
+                            'id': None
+                        })
+                        continue
+
+                    for company in item_companies:
                         try:
                             # Cek apakah UoM sudah ada berdasarkan name & category_id per company
                             existing = env['uom.uom'].sudo().search([
@@ -1610,8 +1716,10 @@ class POSTCustomerGroup(http.Controller):
 
             env = request.env(user=request.env.ref('base.user_admin').id)
             
-            # Get all active companies
-            companies = env['res.company'].sudo().search([('active', '=', True)])
+            # company_id (opsional, payload level): batasi company tujuan. Default: semua company aktif
+            companies, company_err = resolve_companies(env, (request.get_json_data() or {}).get('company_id'))
+            if company_err:
+                return {'status': "Failed", 'code': 400, 'message': company_err}
             if not companies:
                 return {
                     'status': "Failed", 
@@ -1667,7 +1775,19 @@ class POSTCustomerGroup(http.Controller):
                         continue
 
                     # Loop through all companies
-                    for company in companies:
+                    # company_id per item (opsional) meng-override company_id payload
+                    item_companies, item_company_err = resolve_companies(env, data_item.get('company_id'), default=companies)
+                    if item_company_err:
+                        failed.append({
+                            'data': data_item,
+                            'company_id': data_item.get('company_id'),
+                            'company_name': None,
+                            'message': item_company_err,
+                            'id': None
+                        })
+                        continue
+
+                    for company in item_companies:
                         try:
                             # Check if customer group exists by name and company
                             existing = env['customer.group'].sudo().search([
@@ -1806,31 +1926,19 @@ class POSTMasterCustomer(http.Controller):
                         })
                         continue
 
-                    # Validate company_name (REQUIRED)
-                    company_name = data_item.get('company_name')
-                    if not company_name:
+                    # Validate company (REQUIRED): company_id (prioritas) atau company_name
+                    company, company_err = resolve_single_company(
+                        env, data_item.get('company_id'), data_item.get('company_name'))
+                    if company_err:
                         failed.append({
                             'customer_code': customer_code,
-                            'company_id': None,
-                            'company_name': None,
-                            'message': 'Missing required field: company_name',
+                            'company_id': data_item.get('company_id'),
+                            'company_name': data_item.get('company_name'),
+                            'message': company_err,
                             'id': None
                         })
                         continue
-
-                    # Validate company exists
-                    company = env['res.company'].sudo().search(
-                        [('name', '=', company_name)], limit=1
-                    )
-                    if not company:
-                        failed.append({
-                            'customer_code': customer_code,
-                            'company_id': None,
-                            'company_name': company_name,
-                            'message': f"Company '{company_name}' not found",
-                            'id': None
-                        })
-                        continue
+                    company_name = company.name
 
                     # Validasi gm_bp_type
                     gm_bp_type = data_item.get('gm_bp_type', 'customer')
@@ -1877,7 +1985,7 @@ class POSTMasterCustomer(http.Controller):
 
                         customer_group_check = env['customer.group'].sudo().search([
                             ('id', '=', vit_customer_group),
-                            ('company_id', '=', company.id)
+                            '|', ('company_id', '=', company.id), ('company_id', '=', False)
                         ], limit=1)
                         if not customer_group_check:
                             failed.append({
@@ -2065,25 +2173,16 @@ class MasterCustomerPATCH(http.Controller):
                         errors.append({'customer_code': None, 'message': "Missing customer_code"})
                         continue
 
-                    # ✅ Validate company_name (REQUIRED)
-                    company_name = data.get('company_name')
-                    if not company_name:
+                    # ✅ Validate company (REQUIRED): company_id (prioritas) atau company_name
+                    company, company_err = resolve_single_company(
+                        request.env, data.get('company_id'), data.get('company_name'))
+                    if company_err:
                         errors.append({
                             'customer_code': customer_code,
-                            'message': "Missing required field: company_name"
+                            'message': company_err
                         })
                         continue
-
-                    # ✅ Validate company exists
-                    company = request.env['res.company'].sudo().search(
-                        [('name', '=', company_name)], limit=1
-                    )
-                    if not company:
-                        errors.append({
-                            'customer_code': customer_code,
-                            'message': f"Company '{company_name}' not found"
-                        })
-                        continue
+                    company_name = company.name
 
                     # ✅ Validate vit_customer_group if group pricelist is enabled
                     if group_pricelist_enabled and 'vit_customer_group' in data:
@@ -2092,7 +2191,7 @@ class MasterCustomerPATCH(http.Controller):
                             # Validate customer group exists
                             customer_group = request.env['customer.group'].sudo().search([
                                 ('id', '=', vit_customer_group),
-                                ('company_id', '=', company.id)
+                                '|', ('company_id', '=', company.id), ('company_id', '=', False)
                             ], limit=1)
                             if not customer_group:
                                 errors.append({
@@ -2242,21 +2341,14 @@ class POSTMasterWarehouse(http.Controller):
                 if not name:
                     failed.append({'data': item, 'message': "Field 'name' is required"})
                     continue
-                if not company_name:
-                    failed.append({'data': item, 'message': "Field 'company_name' is required"})
-                    continue
- 
                 try:
-                    company = env['res.company'].sudo().search([
-                        ('name', '=', company_name)
-                    ], limit=1)
- 
-                    if not company:
-                        failed.append({
-                            'data': item,
-                            'message': f"Company '{company_name}' not found in database."
-                        })
+                    # company_id (prioritas) atau company_name
+                    company, company_err = resolve_single_company(
+                        env, item.get('company_id'), company_name)
+                    if company_err:
+                        failed.append({'data': item, 'message': company_err})
                         continue
+                    company_name = company.name
  
                     # ✅ Cari juga warehouse yang sudah diarchive
                     existing = env['stock.warehouse'].sudo().with_context(
@@ -2466,24 +2558,18 @@ class POSTMappingTax(http.Controller):
                 tax_code_0_name = item.get('tax_code_0')
 
                 # Validasi field wajib
-                if not company_name:
-                    failed.append({'data': item, 'message': "Field 'company_name' is required"})
-                    continue
                 if not warehouse_code:
                     failed.append({'data': item, 'message': "Field 'warehouse_code' is required"})
                     continue
 
                 try:
-                    # Cari company
-                    company = env['res.company'].sudo().search([
-                        ('name', '=', company_name)
-                    ], limit=1)
-                    if not company:
-                        failed.append({
-                            'data': item,
-                            'message': f"Company '{company_name}' not found."
-                        })
+                    # Cari company: company_id (prioritas) atau company_name
+                    company, company_err = resolve_single_company(
+                        env, item.get('company_id'), company_name)
+                    if company_err:
+                        failed.append({'data': item, 'message': company_err})
                         continue
+                    company_name = company.name
 
                     # Cari warehouse
                     warehouse = env['stock.warehouse'].sudo().search([
@@ -2827,14 +2913,11 @@ def _authenticate(env):
 
 # ── Shared helpers ───────────────────────────────────────────────────────
  
-def _validate_company(env, company_name):
-    """Validate and return company."""
-    company = env['res.company'].sudo().search([('name', '=', company_name)], limit=1)
-    if not company:
-        return None, {
-            'status': "Failed", 'code': 400,
-            'message': f"Company '{company_name}' not found."
-        }
+def _validate_company(env, company_name=None, company_id=None):
+    """Validate and return company (company_id diprioritaskan, fallback company_name)."""
+    company, err = resolve_single_company(env, company_id, company_name)
+    if err:
+        return None, {'status': "Failed", 'code': 400, 'message': err}
     return company, None
  
  
@@ -2974,8 +3057,8 @@ class POSTGoodsReceipt(http.Controller):
  
             # ── Required field checks ────────────────────────────────
             company_name = data.get('company_name')
-            if not company_name:
-                return {'status': "Failed", 'code': 400, 'message': "Field 'company_name' is required."}
+            if not company_name and not data.get('company_id'):
+                return {'status': "Failed", 'code': 400, 'message': "Field 'company_id' or 'company_name' is required."}
  
             picking_type_name = data.get('picking_type')
             location_id       = data.get('location_id')
@@ -2987,7 +3070,7 @@ class POSTGoodsReceipt(http.Controller):
             move_lines        = data.get('move_lines', [])
  
             # ── Company ───────────────────────────────────────────────
-            company, err = _validate_company(env, company_name)
+            company, err = _validate_company(env, company_name, data.get('company_id'))
             if err:
                 return err
             company_id = company.id
@@ -3091,14 +3174,16 @@ class POSTGoodsIssue(http.Controller):
             data = request.get_json_data()
  
             # ── Required fields ──────────────────────────────────────
-            required_fields = ['company_name', 'picking_type', 'location_id', 'location_dest_id',
+            required_fields = ['picking_type', 'location_id', 'location_dest_id',
                                 'scheduled_date', 'transaction_id', 'move_type', 'move_lines']
             missing_fields = [f for f in required_fields if not data.get(f)]
+            if not data.get('company_id') and not data.get('company_name'):
+                missing_fields.insert(0, 'company_id/company_name')
             if missing_fields:
                 return {'status': "Failed", 'code': 400,
                         'message': f"Missing required fields: {', '.join(missing_fields)}"}
  
-            company_name      = data['company_name']
+            company_name      = data.get('company_name')
             picking_type_name = data['picking_type']
             location_id       = data['location_id']
             location_dest_id  = data['location_dest_id']
@@ -3109,7 +3194,7 @@ class POSTGoodsIssue(http.Controller):
             move_lines        = data['move_lines']
  
             # ── Company ───────────────────────────────────────────────
-            company, err = _validate_company(env, company_name)
+            company, err = _validate_company(env, company_name, data.get('company_id'))
             if err:
                 return err
             company_id = company.id
@@ -3243,10 +3328,15 @@ class POSTPurchaseOrderFromSAP(http.Controller):
                         'message': "Invalid data: close_po must be a boolean"
                     }
                 
-                # Cari PO berdasarkan transaction_id
-                purchase_order = env['purchase.order'].sudo().search([
-                    ('vit_trxid', '=', transaction_id)
-                ], limit=1)
+                # Cari PO berdasarkan transaction_id (+ company_id / company_name jika dikirim)
+                po_domain = [('vit_trxid', '=', transaction_id)]
+                if data.get('company_id') or data.get('company_name'):
+                    po_company, po_company_err = resolve_single_company(
+                        env, data.get('company_id'), data.get('company_name'))
+                    if po_company_err:
+                        return {'status': "Failed", 'code': 400, 'message': po_company_err}
+                    po_domain.append(('company_id', '=', po_company.id))
+                purchase_order = env['purchase.order'].sudo().search(po_domain, limit=1)
                 
                 if not purchase_order:
                     return {
@@ -3321,10 +3411,12 @@ class POSTPurchaseOrderFromSAP(http.Controller):
             
             # ✅ SCENARIO 2: Create PO baru - butuh semua field lengkap
             # Validasi input fields yang required untuk create
-            required_fields = ['company_name', 'customer_code', 'currency_id', 
+            required_fields = ['customer_code', 'currency_id', 
                              'date_order', 'transaction_id', 'expected_arrival', 'picking_type', 
                              'location_id', 'order_line']
             missing_fields = [f for f in required_fields if not data.get(f)]
+            if not data.get('company_id') and not data.get('company_name'):
+                missing_fields.insert(0, 'company_id/company_name')
             
             if missing_fields:
                 return {
@@ -3333,7 +3425,7 @@ class POSTPurchaseOrderFromSAP(http.Controller):
                     'message': f"Missing required fields: {', '.join(missing_fields)}"
                 }
 
-            company_name = data['company_name']
+            company_name = data.get('company_name')
             customer_code = data['customer_code']
             vendor_reference = data.get('vendor_reference')
             currency_name = data['currency_id']
@@ -3343,15 +3435,15 @@ class POSTPurchaseOrderFromSAP(http.Controller):
             location_id = data['location_id']
             order_line = data['order_line']
 
-            # Validate company
-            company = env['res.company'].sudo().search([('name', '=', company_name)], limit=1)
-            if not company:
+            # Validate company: company_id (prioritas) atau company_name
+            company, company_err = resolve_single_company(env, data.get('company_id'), company_name)
+            if company_err:
                 return {
                     'status': "Failed",
                     'code': 400,
-                    'message': f"Company '{company_name}' not found."
+                    'message': company_err
                 }
-            
+            company_name = company.name
             company_id = company.id
 
             # Check duplicate PO

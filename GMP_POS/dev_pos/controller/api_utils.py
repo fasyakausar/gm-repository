@@ -68,6 +68,89 @@ def serialize_response(data, total_records, total_pages):
     )
 
 
+def parse_company_ids(value):
+    """
+    Normalisasi input company_id menjadi list[int].
+    Menerima: 1, "1", "1,2", [1, 2], ["1", "2"]. None / "" / [] -> [].
+    Raise ValueError jika ada nilai yang bukan angka.
+    """
+    if value in (None, '', False):
+        return []
+    if isinstance(value, (list, tuple, set)):
+        raw = list(value)
+    elif isinstance(value, str):
+        raw = [v for v in value.split(',') if v.strip()]
+    else:
+        raw = [value]
+    try:
+        return [int(str(v).strip()) for v in raw]
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid company_id: {value!r}")
+
+
+def resolve_companies(env, company_id=None, default=None):
+    """
+    Tentukan company tujuan untuk API POST.
+
+    - company_id diisi  -> hanya company tersebut (harus ada & aktif)
+    - company_id kosong -> `default` jika diberikan, selain itu semua company aktif
+
+    Return (companies_recordset, error_message_or_None).
+    """
+    Company = env['res.company'].sudo()
+    try:
+        ids = parse_company_ids(company_id)
+    except ValueError as e:
+        return Company.browse(), str(e)
+
+    if not ids:
+        if default is not None:
+            return default, None
+        return Company.search([('active', '=', True)]), None
+
+    companies = Company.search([('id', 'in', ids), ('active', '=', True)])
+    missing = sorted(set(ids) - set(companies.ids))
+    if missing:
+        return Company.browse(), f"Company ID {', '.join(map(str, missing))} not found or inactive."
+    return companies, None
+
+
+def resolve_single_company(env, company_id=None, company_name=None):
+    """
+    Cari satu company berdasarkan company_id (prioritas) atau company_name.
+    Return (company_record_or_None, error_message_or_None).
+    """
+    Company = env['res.company'].sudo()
+    if company_id not in (None, '', False):
+        try:
+            ids = parse_company_ids(company_id)
+        except ValueError as e:
+            return None, str(e)
+        if len(ids) != 1:
+            return None, "company_id must be a single company for this endpoint."
+        company = Company.browse(ids[0]).exists()
+        if not company:
+            return None, f"Company ID {ids[0]} not found."
+        return company, None
+    if company_name:
+        company = Company.search([('name', '=', company_name)], limit=1)
+        if not company:
+            return None, f"Company '{company_name}' not found."
+        return company, None
+    return None, "Field 'company_id' or 'company_name' is required."
+
+
+def company_matches(record, company_id):
+    """True jika company record termasuk dalam filter company_id (boleh '1,2')."""
+    try:
+        ids = parse_company_ids(company_id)
+    except ValueError:
+        return False
+    if not ids:
+        return True
+    return bool(record) and record.company_id.id in ids
+
+
 def serialize_error_response(error_description):
     return werkzeug.wrappers.Response(
         status=400,

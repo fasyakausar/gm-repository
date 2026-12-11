@@ -6,7 +6,7 @@ from odoo.http import request
 import pytz
 import re
 import decimal
-from .api_utils import check_authorization, paginate_records, serialize_response, serialize_error_response
+from .api_utils import check_authorization, paginate_records, serialize_response, serialize_error_response, company_matches
 import base64
 
 import logging
@@ -32,12 +32,13 @@ def is_customer_group_pricelist_enabled():
 
 class GETCustomerGroup(http.Controller):
     @http.route(['/api/master_customer_group/'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_customer_groups(self, group_id=None, group_name=None, pageSize=200, page=1, **params):
+    def get_customer_groups(self, group_id=None, group_name=None, company_id=None, pageSize=200, page=1, **params):
         """
         GET Customer Groups
         Params:
             - group_id: Filter by specific group ID
             - group_name: Filter by group name (ilike)
+            - company_id: Filter by company (group tanpa company ikut ditampilkan)
             - pageSize: Number of records per page (default: 200)
             - page: Page number (default: 1)
         """
@@ -45,8 +46,7 @@ class GETCustomerGroup(http.Controller):
             # Check if customer group pricelist is enabled
             if not is_customer_group_pricelist_enabled():
                 return serialize_error_response(
-                    "Customer Group Pricelist feature is not enabled. Please enable it in POS Settings.",
-                    code=403
+                    "Customer Group Pricelist feature is not enabled. Please enable it in POS Settings."
                 )
 
             check_authorization()
@@ -61,23 +61,17 @@ class GETCustomerGroup(http.Controller):
                 domain.append(('id', '=', int(group_id)))
             if group_name:
                 domain.append(('vit_group_name', 'ilike', group_name))
+            if company_id:
+                try:
+                    domain += ['|', ('company_id', '=', int(company_id)), ('company_id', '=', False)]
+                except ValueError:
+                    return serialize_response([], 0, 0)
 
             pageSize = int(pageSize) if pageSize else 200
 
-            # Get records with pagination
-            if not group_id and not group_name:
-                customer_groups = request.env['customer.group'].sudo().search([])
-                total_records = len(customer_groups)
-            else:
-                customer_groups, total_records = paginate_records(
-                    'customer.group', domain, pageSize, page
-                )
-
-            # Apply pagination if not filtering by specific ID
-            if not group_id:
-                customer_groups, total_records = paginate_records(
-                    'customer.group', domain, pageSize, page
-                )
+            customer_groups, total_records = paginate_records(
+                'customer.group', domain, pageSize, page
+            )
 
             data = []
             for group in customer_groups:
@@ -86,6 +80,8 @@ class GETCustomerGroup(http.Controller):
                     'group_name': group.vit_group_name,
                     'pricelist_id': group.vit_pricelist_id.id if group.vit_pricelist_id else None,
                     'pricelist_name': group.vit_pricelist_id.name if group.vit_pricelist_id else None,
+                    'company_id': group.company_id.id if group.company_id else None,
+                    'company_name': group.company_id.name if group.company_id else None,
                 })
 
             total_pages = (total_records + pageSize - 1) // pageSize
@@ -2053,11 +2049,13 @@ class MasterPricelistAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/pricelist_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_pricelist_lines(self, order_id, **params):
+    def get_pricelist_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             pricelists = request.env['product.pricelist'].sudo().browse(order_id)
+            if company_id and not company_matches(pricelists, company_id):
+                return serialize_response([], 0, 0)
             if not pricelists:
                 raise werkzeug.exceptions.NotFound(_("Pricelist not found"))
 
@@ -2209,11 +2207,13 @@ class SaleOrderAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/sale_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_sale_order_lines(self, order_id, **params):
+    def get_sale_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             sale_order = request.env['sale.order'].sudo().browse(order_id)
+            if company_id and not company_matches(sale_order, company_id):
+                return serialize_response([], 0, 0)
             if not sale_order:
                 raise werkzeug.exceptions.NotFound(_("Sale Order not found"))
 
@@ -2352,11 +2352,13 @@ class POSOrder(http.Controller):
             return serialize_error_response(str(e))
         
     @http.route(['/api/pos_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_pos_order_lines(self, order_id, **params):
+    def get_pos_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             pos_order = request.env['pos.order'].sudo().browse(order_id)
+            if company_id and not company_matches(pos_order, company_id):
+                return serialize_response([], 0, 0)
             if not pos_order:
                 raise werkzeug.exceptions.NotFound(_("Invoice Order not found"))
 
@@ -2491,11 +2493,13 @@ class UnbuildOrder(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/unbuild_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_unbuild_order_lines(self, order_id, **params):
+    def get_unbuild_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             unbuild_order = request.env['mrp.unbuild'].sudo().browse(order_id)
+            if company_id and not company_matches(unbuild_order, company_id):
+                return serialize_response([], 0, 0)
             if not unbuild_order:
                 raise werkzeug.exceptions.NotFound(_("Unbuild Order not found"))
 
@@ -2630,11 +2634,13 @@ class ManufacturingOrderAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/manufacture_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_manufacture_order_lines(self, order_id, **params):
+    def get_manufacture_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             manufacture_order = request.env['mrp.production'].sudo().browse(order_id)
+            if company_id and not company_matches(manufacture_order, company_id):
+                return serialize_response([], 0, 0)
             if not manufacture_order:
                 raise werkzeug.exceptions.NotFound(_("Manufacturing order not found"))
             
@@ -2841,7 +2847,7 @@ class InvoiceOrder(http.Controller):
 
 
     @http.route(['/api/invoice_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_invoice_order_lines(self, order_id, **params):
+    def get_invoice_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
@@ -2854,6 +2860,8 @@ class InvoiceOrder(http.Controller):
                 ('gm_is_dp', '=', False),
                 ('partner_id.gm_bp_type', '=', 'customer')
             ], limit=1)
+            if company_id and not company_matches(invoicing, company_id):
+                return serialize_response([], 0, 0)
 
             if not invoicing:
                 return werkzeug.wrappers.Response(
@@ -3157,11 +3165,13 @@ class ReturOrderAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/return_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_return_order_lines(self, order_id, **params):
+    def get_return_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             return_order = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(return_order, company_id):
+                return serialize_response([], 0, 0)
             if not return_order:
                 raise werkzeug.exceptions.NotFound(_("Sale Order not found"))
             
@@ -3348,7 +3358,7 @@ class CrediNoteAPI(http.Controller):
 
         
     @http.route(['/api/credit_memo_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_credit_memo_lines(self, order_id, **params):
+    def get_credit_memo_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
@@ -3360,6 +3370,8 @@ class CrediNoteAPI(http.Controller):
                 ('partner_id.customer_code', '!=', False),
                 ('partner_id.gm_bp_type', '=', 'customer')
             ], limit=1)
+            if company_id and not company_matches(invoicing, company_id):
+                return serialize_response([], 0, 0)
 
             if not invoicing:
                 raise werkzeug.exceptions.NotFound(_("Credit Note is not found"))
@@ -3643,11 +3655,13 @@ class PurchaseOrder(http.Controller):
 
         
     @http.route(['/api/purchase_order_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_purchase_order_lines(self, order_id, **params):
+    def get_purchase_order_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()  # Uncomment and implement this if necessary
 
             purchase_order = request.env['purchase.order'].sudo().search([('id', '=', order_id), ('state', '=', 'purchase'), ('partner_id.customer_code', '!=', False)], limit=1)
+            if company_id and not company_matches(purchase_order, company_id):
+                return serialize_response([], 0, 0)
             if not purchase_order:
                 raise werkzeug.exceptions.NotFound(_("Purchase Order not found"))
 
@@ -3817,11 +3831,13 @@ class GoodsReceiptAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/goods_receipt_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_goods_receipt_lines(self, order_id, **params):
+    def get_goods_receipt_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             goods_receipt = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(goods_receipt, company_id):
+                return serialize_response([], 0, 0)
             if not goods_receipt:
                 raise werkzeug.exceptions.NotFound(_("Goods Receipt not found"))
             
@@ -3982,11 +3998,13 @@ class GoodsIssueAPI(http.Controller):
 
 
     @http.route(['/api/goods_issue_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_goods_issue_lines(self, order_id, **params):
+    def get_goods_issue_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             goods_issue = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(goods_issue, company_id):
+                return serialize_response([], 0, 0)
             if not goods_issue:
                 raise werkzeug.exceptions.NotFound(_("Goods Issue not found"))
             
@@ -4149,11 +4167,13 @@ class GRPO(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/grpo_transfer_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_goods_receipt_grpo_lines(self, order_id, **params):
+    def get_goods_receipt_grpo_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             goods_receipt = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(goods_receipt, company_id):
+                return serialize_response([], 0, 0)
             if not goods_receipt:
                 raise werkzeug.exceptions.NotFound(_("GRPO not found"))
             
@@ -4328,11 +4348,13 @@ class InternalTransferAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/internal_transfers_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_internal_transfer_lines(self, order_id, **params):
+    def get_internal_transfer_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             internal_transfers = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(internal_transfers, company_id):
+                return serialize_response([], 0, 0)
             if not internal_transfers:
                 raise werkzeug.exceptions.NotFound(_("Internal Transfers not found"))
             
@@ -4505,11 +4527,13 @@ class TsOutAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/transfer_stock_out_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_transit_out_lines(self, order_id, **params):
+    def get_transit_out_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             transit_out = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(transit_out, company_id):
+                return serialize_response([], 0, 0)
             if not transit_out:
                 raise werkzeug.exceptions.NotFound(_("Transfer Out"))
             
@@ -4684,11 +4708,13 @@ class TsInAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/transfer_stock_in_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_transit_in_lines(self, order_id, **params):
+    def get_transit_in_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             transit_in = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(transit_in, company_id):
+                return serialize_response([], 0, 0)
             if not transit_in:
                 raise werkzeug.exceptions.NotFound(_("TS In not found"))
             
@@ -4861,11 +4887,13 @@ class GoodsReturnAPI(http.Controller):
             return serialize_error_response(str(e))
 
     @http.route(['/api/goods_return_line/<int:order_id>'], type='http', auth='public', methods=['GET'], csrf=False)
-    def get_goods_return_lines(self, order_id, **params):
+    def get_goods_return_lines(self, order_id, company_id=None, **params):
         try:
             check_authorization()
 
             goods_return = request.env['stock.picking'].sudo().browse(order_id)
+            if company_id and not company_matches(goods_return, company_id):
+                return serialize_response([], 0, 0)
             if not goods_return:
                 raise werkzeug.exceptions.NotFound(_("Goods Return not found"))
 
