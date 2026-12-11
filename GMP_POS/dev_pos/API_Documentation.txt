@@ -1,0 +1,454 @@
+==========================================================
+ DOKUMENTASI API ODOO (dev_pos) - GET & POST
+==========================================================
+
+Base URL : http://<host-odoo>
+Header   : Authorization: <password API di Setting Config (server = mc)>
+           Content-Type: application/json   (untuk POST)
+
+
+----------------------------------------------------------
+ 1. API GET
+----------------------------------------------------------
+
+Parameter umum (semua opsional):
+  page             : nomor halaman (default 1)
+  pageSize         : jumlah data per halaman (default 200)
+  q                : pencarian (biasanya nama / nomor dokumen)
+  createdDateFrom  : tanggal dibuat dari   (YYYY-MM-DD)
+  createdDateTo    : tanggal dibuat sampai (YYYY-MM-DD)
+  is_integrated    : true / false
+  company_id       : filter berdasarkan company
+
+Contoh:
+  GET /api/sale_order/?company_id=1&page=1&pageSize=50
+
+Format response:
+  {
+    "status": 200,
+    "message": "success",
+    "data": [ ... ],
+    "total_records": 120,
+    "total_pages": 3
+  }
+
+--- Master Data ---
+  /api/master_company/          Data company
+                                (filter: company_id, q, active)
+  /api/master_customer/         Customer
+  /api/master_customer_group/   Customer group
+                                (filter: group_id, group_name, company_id)
+  /api/master_item/             Produk
+  /api/master_pricelist/        Pricelist
+  /api/master_uom/              Satuan (UoM)
+  /api/master_currency/         Mata uang
+  /api/master_location/         Lokasi gudang
+  /api/master_operation_type/   Operation type
+  /api/item_category/           Kategori produk
+  /api/pos_category/            Kategori POS
+  /api/hr_employee/             Karyawan
+  /api/master_type/             Master type        (tanpa company_id)
+  /api/master_stock_type/       Mapping tipe stok  (tanpa company_id)
+  /api/master_coupon/           Kupon
+  /api/master_server/           Konfigurasi server
+
+--- Transaksi (header) ---
+  /api/sale_order/              Sales order
+  /api/pos_order/               POS order
+  /api/invoice_order/           Invoice
+  /api/credit_memo/             Credit memo
+  /api/return_order/            Retur penjualan
+  /api/payment_invoice/         Pembayaran invoice
+  /api/payment_creditmemo/      Pembayaran credit memo
+  /api/purchase_order/          Purchase order
+  /api/goods_receipt/           Goods receipt
+  /api/goods_issue/             Goods issue
+  /api/grpo_transfer/           GRPO
+  /api/internal_transfers/      Internal transfer
+  /api/transfer_stock_out/      Transfer stock out
+  /api/transfer_stock_in/       Transfer stock in
+  /api/goods_return/            Goods return
+  /api/unbuild_order/           Unbuild order
+  /api/manufacture_order/       Manufacturing order
+
+--- Transaksi (detail line) ---
+Format: /api/<nama>_line/<id_dokumen>?company_id=<id>
+Jika dokumen bukan milik company tsb, data yang dikembalikan kosong.
+
+  /api/sale_order_line/<id>
+  /api/pos_order_line/<id>
+  /api/invoice_order_line/<id>
+  /api/credit_memo_line/<id>
+  /api/return_order_line/<id>
+  /api/pricelist_line/<id>
+  /api/purchase_order_line/<id>
+  /api/goods_receipt_line/<id>
+  /api/goods_issue_line/<id>
+  /api/grpo_transfer_line/<id>
+  /api/internal_transfers_line/<id>
+  /api/transfer_stock_out_line/<id>
+  /api/transfer_stock_in_line/<id>
+  /api/goods_return_line/<id>
+  /api/unbuild_order_line/<id>
+  /api/manufacture_order_line/<id>
+
+
+----------------------------------------------------------
+ 2. API POST
+----------------------------------------------------------
+
+Catatan:
+- Body dikirim dalam format JSON.
+- Response dibungkus Odoo di dalam field "result"
+  (kecuali /api/hr_employee).
+
+=== ATURAN company_id ===
+
+A. Master data yang dikirim ke banyak company
+   (master_tax, hr_employee, master_bom, master_item,
+    master_pricelist, master_uom, master_customer_group)
+
+   - Tanpa company_id       -> dikirim ke SEMUA company aktif
+   - company_id di payload  -> hanya ke company tersebut
+   - company_id di item     -> khusus item itu (mengganti payload)
+   - Bisa beberapa company  : "company_id": [1, 2]  atau  "1,2"
+
+   Contoh:
+   {
+     "company_id": 1,
+     "items": [
+       { "name": "PPN 11%", "amount": 11 },
+       { "name": "PPN 12%", "amount": 12, "company_id": 2 }
+     ]
+   }
+   -> PPN 11% masuk ke company 1, PPN 12% masuk ke company 2
+
+B. Data untuk satu company
+   (master_customer, master_warehouse, mapping_tax,
+    goods_receipt, goods_issue, purchase_order)
+
+   - Wajib isi company_id ATAU company_name
+   - Jika keduanya diisi, company_id yang dipakai
+
+
+=== DAFTAR ENDPOINT & CONTOH JSON ===
+
+Semua field "company_id" di contoh bersifat opsional untuk
+kelompok A, dan bisa diganti "company_name" untuk kelompok B.
+
+----------------------------------------------------------
+POST /api/master_tax
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    {
+      "name": "PPN 11%",
+      "description": "PPN 11%",
+      "amount_type": "percent",
+      "amount": 11,
+      "invoice_label": "PPN 11%",
+      "active": true
+    }
+  ]
+}
+amount_type: percent / fixed / division / group
+
+----------------------------------------------------------
+POST /api/hr_employee
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    {
+      "employee_code": "EMP001",
+      "name": "Budi Santoso",
+      "work_email": "budi@contoh.com",
+      "work_phone": "021123456",
+      "mobile_phone": "08123456789",
+      "gender": "male",
+      "birthdate": "1990-05-20",
+      "is_sales": true,
+      "department_id": 1,
+      "active": true
+    }
+  ]
+}
+gender: male / female / other
+
+----------------------------------------------------------
+POST /api/master_bom
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    {
+      "product_tmpl_id": "PAKET001",
+      "product_id": "PAKET001",
+      "quantity": 1,
+      "reference": "BOM-PAKET001",
+      "type": "normal",
+      "move_lines": [
+        { "product_code": "ITEM001", "product_qty": 2 },
+        { "product_code": "ITEM002", "product_qty": 1 }
+      ]
+    }
+  ]
+}
+product_tmpl_id / product_id / product_code = kode produk (default_code)
+type: normal / phantom
+
+----------------------------------------------------------
+POST /api/master_item
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    {
+      "product_code": "ITEM001",
+      "product_name": "Kopi Bubuk 200gr",
+      "product_type": "product",
+      "invoice_policy": "order",
+      "sales_price": 25000,
+      "standard_price": 18000,
+      "uom_id": "Units",
+      "uom_po_id": "Units",
+      "category_name": "All / Minuman",
+      "pos_categ_ids": ["Minuman"],
+      "taxes_names": ["PPN 11%"],
+      "barcode": "8991234567890",
+      "available_in_pos": true,
+      "active": true
+    }
+  ]
+}
+product_type: product (stok) / consu / service
+
+----------------------------------------------------------
+POST /api/master_pricelist
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    {
+      "product_code": "ITEM001",
+      "quantity": 1,
+      "date_start": "2026-12-01",
+      "date_end": "2026-12-31",
+      "prices": [
+        {
+          "gm_code": "PL-RETAIL",
+          "pricelist_name": "Harga Retail",
+          "currency_id": 12,
+          "compute_price": "fixed",
+          "fixed_price": 24000,
+          "active": true
+        }
+      ]
+    }
+  ]
+}
+gm_code     = kode unik pricelist
+currency_id = ID currency di Odoo
+
+----------------------------------------------------------
+POST /api/master_uom
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    {
+      "name": "Box",
+      "uom_type": "bigger",
+      "category_id": 1,
+      "ratio": 12,
+      "rounding": 1,
+      "active": true
+    }
+  ]
+}
+uom_type: reference / bigger / smaller
+
+----------------------------------------------------------
+POST /api/master_customer_group
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "items": [
+    { "group_name": "Member Gold", "pricelist_id": 3 }
+  ]
+}
+pricelist_id = ID pricelist di Odoo
+
+----------------------------------------------------------
+POST /api/master_customer        (buat / update)
+----------------------------------------------------------
+{
+  "items": [
+    {
+      "customer_code": "C0001",
+      "name": "PT Maju Jaya",
+      "company_id": 1,
+      "gm_bp_type": "customer",
+      "street": "Jl. Sudirman No. 1",
+      "street2": "",
+      "city": "Jakarta",
+      "zip": "10220",
+      "phone": "021555666",
+      "mobile": "08129876543",
+      "email": "info@majujaya.com",
+      "website": "majujaya.com",
+      "tax_id": "01.234.567.8-901.000",
+      "l10n_id_pkp": true,
+      "gm_bp_tax": "PPN 11%",
+      "vit_customer_group": 1,
+      "property_product_pricelist": "Harga Retail",
+      "active": true
+    }
+  ]
+}
+gm_bp_type: customer / vendor
+
+----------------------------------------------------------
+PATCH /api/master_customer       (update saja)
+----------------------------------------------------------
+{
+  "items": [
+    {
+      "customer_code": "C0001",
+      "company_id": 1,
+      "name": "PT Maju Jaya Abadi",
+      "phone": "021555777",
+      "email": "admin@majujaya.com"
+    }
+  ]
+}
+
+----------------------------------------------------------
+POST /api/master_warehouse
+----------------------------------------------------------
+{
+  "items": [
+    {
+      "code": "WH01",
+      "name": "Gudang Jakarta",
+      "company_id": 1,
+      "is_transit": "no",
+      "transit_location": "",
+      "active": true
+    }
+  ]
+}
+is_transit: yes / no
+
+----------------------------------------------------------
+POST /api/mapping_tax
+----------------------------------------------------------
+{
+  "items": [
+    {
+      "company_id": 1,
+      "warehouse_code": "WH01",
+      "tax_code": "PPN 11%",
+      "tax_code_0": "PPN 0%"
+    }
+  ]
+}
+
+----------------------------------------------------------
+POST /api/item_category          (tanpa company_id)
+----------------------------------------------------------
+{
+  "items": [
+    { "category_path": "All / Minuman / Kopi" },
+    { "category_name": "Snack" }
+  ]
+}
+
+----------------------------------------------------------
+POST /api/pos_category           (tanpa company_id)
+----------------------------------------------------------
+{
+  "items": [
+    { "category_name": "Minuman" }
+  ]
+}
+
+----------------------------------------------------------
+POST /api/goods_receipt
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "transaction_id": "GR-2026-0001",
+  "picking_type": "Goods Receipts",
+  "location_id": 4,
+  "location_dest_id": 8,
+  "scheduled_date": "2026-12-11 10:00:00",
+  "date_done": "2026-12-11 10:00:00",
+  "move_type": "direct",
+  "move_lines": [
+    { "product_code": "ITEM001", "product_uom_qty": 10 },
+    { "product_code": "ITEM002", "product_uom_qty": 5 }
+  ]
+}
+
+----------------------------------------------------------
+POST /api/goods_issue
+----------------------------------------------------------
+{
+  "company_id": 1,
+  "transaction_id": "GI-2026-0001",
+  "picking_type": "Goods Issue",
+  "location_id": 8,
+  "location_dest_id": 5,
+  "scheduled_date": "2026-12-11 10:00:00",
+  "move_type": "direct",
+  "move_lines": [
+    { "product_code": "ITEM001", "product_uom_qty": 3 }
+  ]
+}
+
+----------------------------------------------------------
+POST /api/purchase_order
+----------------------------------------------------------
+Buat PO:
+{
+  "company_id": 1,
+  "transaction_id": "PO-2026-0001",
+  "customer_code": "V0001",
+  "vendor_reference": "INV-VENDOR-01",
+  "currency_id": "IDR",
+  "date_order": "2026-12-11 09:00:00",
+  "expected_arrival": "2026-12-15 09:00:00",
+  "picking_type": "Receipts",
+  "location_id": 8,
+  "order_line": [
+    {
+      "line_number_sap": 1,
+      "product_code": "ITEM001",
+      "product_uom_qty": 100,
+      "price_unit": 18000,
+      "taxes_ids": "PPN 11%"
+    }
+  ]
+}
+customer_code = kode vendor, currency_id = nama currency (IDR)
+
+Close PO:
+{
+  "company_id": 1,
+  "transaction_id": "PO-2026-0001",
+  "close_po": true
+}
+
+Catatan: location_id, picking_type, category_id, pricelist_id,
+currency_id (pricelist) dll di atas hanya contoh. Sesuaikan
+dengan data di Odoo masing-masing.
+
+
+=== FORMAT RESPONSE POST ===
+  Berhasil semua : "code": 200, "status": "success"
+  Sebagian gagal : "code": 207, "status": "partial_success"
+                   (detail ada di list failed_...)
+  Error          : "code": 400 / 401 / 404 / 500, "status": "Failed",
+                   "message": "<penjelasan error>"
