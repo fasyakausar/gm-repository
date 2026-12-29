@@ -2815,6 +2815,7 @@ class InvoiceOrder(http.Controller):
                     'invoice_ref': order.gm_invoice_e_commerce,
                     'po_customer': order.gm_po_customer,
                     'nota_manual': order.gm_nota_manual,
+                    'cetak_faktur': order.gm_cetak_faktur,
                     'customer_id': order.partner_id.id,
                     'customer_name': order.partner_id.name,
                     'customer_code': order.partner_id.customer_code or "",

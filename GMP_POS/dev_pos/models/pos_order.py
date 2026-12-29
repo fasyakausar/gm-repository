@@ -31,6 +31,7 @@ class PosOrder(models.Model):
     gm_invoice_e_commerce = fields.Char(string="Invoice Tokopedia", tracking=True)
     gm_po_customer = fields.Char(string="PO Customer")
     gm_nota_manual = fields.Char(string="Nota Manual")
+    gm_cetak_faktur = fields.Boolean(string="Cetak Faktur", default=False, copy=False)
     
     invoice_number_pos = fields.Char(
         string='Invoice Number',
@@ -49,6 +50,7 @@ class PosOrder(models.Model):
         res['gm_invoice_e_commerce'] = ui_order.get('gm_invoice_e_commerce', '')
         res['gm_po_customer']  = ui_order.get('gm_po_customer', '')
         res['gm_nota_manual']  = ui_order.get('gm_nota_manual', '')
+        res['gm_cetak_faktur'] = bool(ui_order.get('gm_cetak_faktur', False))
         return res
 
     def _prepare_invoice_vals(self):
@@ -59,6 +61,8 @@ class PosOrder(models.Model):
             vals['gm_po_customer'] = self.gm_po_customer
         if self.gm_nota_manual:
             vals['gm_nota_manual'] = self.gm_nota_manual
+        if self.gm_cetak_faktur:
+            vals['gm_cetak_faktur'] = True
         return vals
 
     def _generate_pos_order_invoice(self):
@@ -71,6 +75,8 @@ class PosOrder(models.Model):
                 update_vals['gm_po_customer'] = order.gm_po_customer
             if order.gm_nota_manual:
                 update_vals['gm_nota_manual'] = order.gm_nota_manual
+            if order.gm_cetak_faktur:
+                update_vals['gm_cetak_faktur'] = True
             if update_vals and order.account_move:
                 order.account_move.sudo().write(update_vals)
         return result

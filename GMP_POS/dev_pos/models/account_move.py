@@ -19,6 +19,7 @@ class AccountMove(models.Model):
     gm_invoice_e_commerce = fields.Char(string="Invoice Tokopedia", default=False, tracking=True)
     gm_po_customer = fields.Char(string="PO Customer", tracking=True)
     gm_nota_manual = fields.Char(string="Nota Manual", tracking=True)
+    gm_cetak_faktur = fields.Boolean(string="Cetak Faktur", default=False, copy=False, tracking=True)
 
     customer_info = fields.Many2one(
         'res.company',

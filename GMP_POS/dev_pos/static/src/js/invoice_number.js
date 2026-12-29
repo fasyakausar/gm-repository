@@ -5,6 +5,7 @@ import { patch } from "@web/core/utils/patch";
 import { PaymentScreen } from "@point_of_sale/app/screens/payment_screen/payment_screen";
 import { TextInputPopup } from "@point_of_sale/app/utils/input_popups/text_input_popup";
 import { _t } from "@web/core/l10n/translation";
+import { editNotaManualForOrder } from "@dev_pos/js/notes_button";
 
 // =====================================================
 // PATCH ORDER - Store all custom field state
@@ -15,6 +16,7 @@ patch(Order.prototype, {
         this.gm_invoice_e_commerce = this.gm_invoice_e_commerce || "";
         this.gm_po_customer    = this.gm_po_customer    || "";
         this.gm_nota_manual    = this.gm_nota_manual    || "";
+        this.gm_cetak_faktur = this.gm_cetak_faktur || false;
     },
 
     // --- GM Invoice E-Commerce ---
@@ -28,6 +30,8 @@ patch(Order.prototype, {
     // --- Nota Manual ---
     getGmNotaManual()     { return this.gm_nota_manual || ""; },
     setGmNotaManual(v)    { this.gm_nota_manual = v || ""; },
+    getGmCetakFaktur()   { return !!this.gm_cetak_faktur; },
+    setGmCetakFaktur(v)  { this.gm_cetak_faktur = !!v; },
 
     // --- Serialization ---
     export_as_JSON() {
@@ -36,6 +40,7 @@ patch(Order.prototype, {
         json.gm_invoice_e_commerce = this.gm_invoice_e_commerce || "";
         json.gm_po_customer        = this.gm_po_customer    || "";
         json.gm_nota_manual        = this.gm_nota_manual    || "";
+        json.gm_cetak_faktur     = !!this.gm_cetak_faktur;
         return json;
     },
 
@@ -44,6 +49,7 @@ patch(Order.prototype, {
         this.gm_invoice_e_commerce = json.gm_invoice_e_commerce || "";
         this.gm_po_customer    = json.gm_po_customer        || "";
         this.gm_nota_manual    = json.gm_nota_manual        || "";
+        this.gm_cetak_faktur = !!json.gm_cetak_faktur;
     },
 });
 
@@ -75,13 +81,7 @@ patch(PaymentScreen.prototype, {
     },
 
     async editNotaManual() {
-        const order = this.currentOrder;
-        const { confirmed, payload } = await this.popup.add(TextInputPopup, {
-            title: _t("Nota Manual"),
-            placeholder: _t("Enter Nota Manual number (optional)"),
-            startingValue: order.getGmNotaManual?.() || "",
-        });
-        if (confirmed) order.setGmNotaManual(payload.trim());
+        await editNotaManualForOrder(this.popup, this.currentOrder);
     },
 });
 

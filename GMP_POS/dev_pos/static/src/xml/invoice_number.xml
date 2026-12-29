@@ -28,6 +28,37 @@
         </button>
     </t>
 
+    <!-- Popup: Nota Manual (checkbox Cetak Faktur + nomor nota) -->
+    <t t-name="dev_pos.NotaManualPopup">
+        <div class="popup popup-text">
+            <div class="modal-header">
+                <h4 class="modal-title title" t-esc="props.title" />
+            </div>
+            <main class="modal-body">
+                <div class="d-flex align-items-center gap-3">
+                    <label class="d-flex align-items-center gap-2 mb-0 text-nowrap" style="cursor:pointer;">
+                        <input type="checkbox" class="form-check-input m-0"
+                               style="width:1.6rem;height:1.6rem;cursor:pointer;"
+                               t-model="state.cetakFaktur" />
+                        <span class="fw-bold">Cetak Faktur</span>
+                    </label>
+                    <input type="text" class="form-control form-control-lg"
+                           t-ref="input"
+                           t-model="state.inputValue"
+                           t-att-placeholder="props.placeholder" />
+                </div>
+            </main>
+            <footer class="footer modal-footer">
+                <div class="button confirm btn btn-lg btn-primary" t-on-click="confirm">
+                    <t t-esc="props.confirmText" />
+                </div>
+                <div class="button cancel btn btn-lg btn-secondary" t-on-click="cancel">
+                    <t t-esc="props.cancelText" />
+                </div>
+            </footer>
+        </div>
+    </t>
+
     <!-- PaymentScreen: badges for all 3 fields -->
     <t t-name="gm_fields.PaymentScreenBadges"
        t-inherit="point_of_sale.PaymentScreenButtons"
@@ -65,11 +96,13 @@
             </div>
 
             <!-- Nota Manual badge -->
-            <div t-if="currentOrder.getGmNotaManual and currentOrder.getGmNotaManual()"
+            <div t-if="(currentOrder.getGmNotaManual and currentOrder.getGmNotaManual()) or (currentOrder.getGmCetakFaktur and currentOrder.getGmCetakFaktur())"
                  class="d-flex align-items-center gap-2 px-3 py-2 mt-1 rounded"
                  style="background:#fdf6e3;border:1px solid #f0d9a0;">
                 <i class="fa fa-pencil-square-o text-warning" />
                 <span class="text-muted small" style="font-size:0.8rem;">Nota Manual: </span>
+                <i t-if="currentOrder.getGmCetakFaktur()" class="fa fa-check-square text-warning"
+                   title="Cetak Faktur" />
                 <strong class="text-warning" style="font-size:0.9rem;"
                     t-esc="currentOrder.getGmNotaManual()" />
                 <button class="btn btn-sm btn-link p-0 ms-auto text-muted"
